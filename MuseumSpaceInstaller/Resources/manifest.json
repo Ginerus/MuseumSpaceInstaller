@@ -1,7 +1,7 @@
 {
-  "applicationName": "MuseumSpace",
-  "displayName": "MuseumSpace",
-  "version": "1.0.0",
+  "applicationName": "Museum Space",
+  "displayName": "Museum Space",
+  "version": "1.0.1",
   "publisher": "Gera IRS",
   "executableName": "MuseumSpace.exe",
   "defaultInstallPath": "C:\\Program Files\\MuseumSpace",
@@ -24,9 +24,9 @@
     "startMenu": true
   },
   "registry": {
-    "displayName": "MuseumSpace",
+    "displayName": "Museum Space",
     "publisher": "Gera IRS",
-    "displayVersion": "1.0.0",
+    "displayVersion": "1.0.1",
     "installLocation": "{INSTALL_DIR}",
     "uninstallString": "\"{INSTALL_DIR}\\Uninstall.exe\"",
     "displayIcon": "{INSTALL_DIR}\\MuseumSpace.exe",

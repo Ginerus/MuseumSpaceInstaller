@@ -46,9 +46,9 @@ namespace MuseumSpaceInstaller.Services
                 Log("=== Начало установки MuseumSpace ===");
                 Log($"Целевая папка: {_installPath}");
 
-                Report("Проверка системы", 2, "Определение архитектуры ОС...", true);
-                string arch = SystemChecker.GetOsArchitecture();
-                Log($"Архитектура ОС: {arch}");
+                Report("Проверка системы", 2, "Использование архитектуры x86...", true);
+                string arch = "x86";
+                Log("Выбрана архитектура приложения: x86");
                 await Task.Delay(200, cancellationToken);
 
                 Report("Проверка .NET Runtime", 5, "Проверка установленного .NET Desktop Runtime 8...", true);
