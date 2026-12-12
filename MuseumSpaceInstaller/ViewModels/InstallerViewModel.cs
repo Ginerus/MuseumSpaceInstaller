@@ -33,6 +33,10 @@ namespace MuseumSpaceInstaller.ViewModels
         private string? _existingVersion;
         private bool _isUpdate;
         private bool _isEulaAccepted;
+        private CancellationTokenSource? _cts;
+        private string _progressStage = "";
+        private bool _isFailed;
+        private string _failureText = "";
         private string _eulaText = "Загрузка лицензионного соглашения...";
         public ObservableCollection<string> InstallationLog { get; } = new ObservableCollection<string>();
 
@@ -49,7 +53,14 @@ namespace MuseumSpaceInstaller.ViewModels
             BackCommand = new RelayCommand(GoBack, () => !IsInstalling && CanGoBack);
             StartInstallCommand = new RelayCommand(async () => await StartInstallAsync(), () => !IsInstalling);
             BrowseFolderCommand = new RelayCommand(BrowseFolder);
-            CancelCommand = new RelayCommand(() => Application.Current.Shutdown());
+            CancelCommand = new RelayCommand(Cancel);
+            RetryCommand = new RelayCommand(() =>
+            {
+                IsFailed = false;
+                FailureText = "";
+                ProgressPercent = 0;
+                CurrentStage = "PathSelection";
+            });
             FinishCommand = new RelayCommand(() => Application.Current.Shutdown());
             LaunchAndFinishCommand = new RelayCommand(LaunchAndFinish);
         }
@@ -65,8 +76,48 @@ namespace MuseumSpaceInstaller.ViewModels
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CanGoBack));
                 OnPropertyChanged(nameof(CanGoNext));
+                OnPropertyChanged(nameof(StepIndex));
             }
         }
+
+        // Текущий шаг мастера для списка шагов слева (0..4)
+        public int StepIndex => CurrentStage switch
+        {
+            "Welcome" => 0,
+            "License" => 1,
+            "PathSelection" => 2,
+            "Installing" or "Failed" => 3,
+            "Finish" => 4,
+            _ => 0
+        };
+
+        // Название текущего этапа установки. Раньше оно хранилось в CurrentStage вместе с
+        // навигацией по страницам — отдельное поле убирает эту путаницу.
+        public string ProgressStage
+        {
+            get => _progressStage;
+            set { _progressStage = value; OnPropertyChanged(); }
+        }
+
+        public bool IsFailed
+        {
+            get => _isFailed;
+            set { _isFailed = value; OnPropertyChanged(); OnPropertyChanged(nameof(PageTitle)); }
+        }
+
+        public string FailureText
+        {
+            get => _failureText;
+            set { _failureText = value; OnPropertyChanged(); }
+        }
+
+        public string PageTitle => IsFailed ? "Установка не завершена" : "Установка MuseumSpace";
+
+        // При обновлении папку менять нельзя: новая версия встала бы рядом со старой
+        public bool IsPathEditable => !_isUpdate;
+
+        public string ArchitectureText => SystemChecker.GetOsArchitecture();
+        public string RequiredSpaceText => $"~{_manifest.RequiredSpaceMB} МБ";
 
         public int ProgressPercent
         {
@@ -149,6 +200,7 @@ namespace MuseumSpaceInstaller.ViewModels
         public ICommand StartInstallCommand { get; }
         public ICommand BrowseFolderCommand { get; }
         public ICommand CancelCommand { get; }
+        public ICommand RetryCommand { get; }
         public ICommand FinishCommand { get; }
         public ICommand LaunchAndFinishCommand { get; }
 
@@ -281,9 +333,12 @@ namespace MuseumSpaceInstaller.ViewModels
                 else
                 {
                     VersionComparisonResult = $"Будет выполнено обновление с версии {_existingVersion} до {_manifest.Version}.";
-                    if (!string.IsNullOrEmpty(_existingInstallPath))
-                        InstallPath = _existingInstallPath;
                 }
+
+                // Раньше путь подставлялся только при обновлении на новую версию, а при переустановке
+                // программа ставилась в папку по умолчанию — получалась вторая копия.
+                if (!string.IsNullOrEmpty(_existingInstallPath))
+                    InstallPath = _existingInstallPath;
             }
             else
             {
@@ -325,25 +380,25 @@ namespace MuseumSpaceInstaller.ViewModels
                     MessageBox.Show("Установка в системные каталоги запрещена. Выберите другую папку.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                InstallPath = Path.Combine(path, "MuseumSpace");
+                // Если выбрана уже папка MuseumSpace, вторую такую внутри не создаём
+                InstallPath = string.Equals(Path.GetFileName(path.TrimEnd('\\', '/')), "MuseumSpace", StringComparison.OrdinalIgnoreCase)
+                    ? path
+                    : Path.Combine(path, "MuseumSpace");
             }
         }
 
         private async Task StartInstallAsync()
         {
-            if (SystemChecker.IsApplicationRunning(Path.GetFileNameWithoutExtension(_manifest.ExecutableName)))
+            // Ждём, пока программу закроют: можно закрыть и нажать «ОК» ещё раз, не перезапуская установщик
+            while (SystemChecker.IsApplicationRunning(Path.GetFileNameWithoutExtension(_manifest.ExecutableName)))
             {
                 var retry = MessageBox.Show(
-                    "Обнаружено, что MuseumSpace сейчас работает.\nЗакройте программу для продолжения.",
+                    "Обнаружено, что MuseumSpace сейчас работает.\nЗакройте программу и нажмите «ОК».",
                     "Программа запущена",
                     MessageBoxButton.OKCancel,
                     MessageBoxImage.Warning);
-                if (retry == MessageBoxResult.Cancel) return;
-                if (SystemChecker.IsApplicationRunning(Path.GetFileNameWithoutExtension(_manifest.ExecutableName)))
-                {
-                    MessageBox.Show("Программа всё ещё запущена. Установка отменена.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
+
+                if (retry != MessageBoxResult.OK) return;
             }
 
             long freeSpace = SystemChecker.GetFreeSpaceBytes(InstallPath);
@@ -375,6 +430,13 @@ namespace MuseumSpaceInstaller.ViewModels
                 }
             }
 
+            IsFailed = false;
+            FailureText = "";
+            ProgressPercent = 0;
+            ProgressStage = "Подготовка";
+            ProgressDetail = "";
+            IsIndeterminate = true;
+
             IsInstalling = true;
             CurrentStage = "Installing";
 
@@ -389,7 +451,7 @@ namespace MuseumSpaceInstaller.ViewModels
                 {
                     Application.Current.Dispatcher.Invoke(() =>
                     {
-                        CurrentStage = progress.Stage;
+                        ProgressStage = progress.Stage;
                         ProgressPercent = progress.ProgressPercent;
                         ProgressDetail = progress.Detail;
                         IsIndeterminate = progress.IsIndeterminate;
@@ -404,12 +466,27 @@ namespace MuseumSpaceInstaller.ViewModels
                     });
                 });
 
-            var cts = new CancellationTokenSource();
-            bool success = await engine.InstallAsync(cts.Token);
+            _cts = new CancellationTokenSource();
+            InstallationResult result;
+
+            try
+            {
+                result = await engine.InstallAsync(_cts.Token);
+            }
+            catch (Exception ex)
+            {
+                // Движок сам ловит ошибки, но неожиданное исключение не должно ронять мастер
+                result = new InstallationResult { Error = $"Непредвиденная ошибка: {ex.Message}" };
+            }
+            finally
+            {
+                _cts.Dispose();
+                _cts = null;
+            }
 
             IsInstalling = false;
 
-            if (success)
+            if (result.Success)
             {
                 CurrentStage = "Finish";
                 ProgressPercent = 100;
@@ -417,8 +494,35 @@ namespace MuseumSpaceInstaller.ViewModels
             }
             else
             {
-                CurrentStage = "Ошибка";
-                ProgressDetail = "Установка не завершена.";
+                IsIndeterminate = false;
+                FailureText = result.Error ?? "Установка не завершена.";
+                ProgressDetail = FailureText;
+                IsFailed = true;
+                CurrentStage = "Failed";
+            }
+        }
+
+        // «Отмена»: во время установки действительно останавливаем копирование и откатываем
+        // новую установку. Раньше окно просто закрывалось посреди копирования файлов.
+        private void Cancel()
+        {
+            if (!IsInstalling)
+            {
+                Application.Current.Shutdown();
+                return;
+            }
+
+            var answer = MessageBox.Show(
+                "Прервать установку?\nФайлы, скопированные при новой установке, будут удалены.",
+                "Отмена установки",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+
+            if (answer == MessageBoxResult.Yes)
+            {
+                ProgressDetail = "Отмена установки...";
+                _cts?.Cancel();
             }
         }
 

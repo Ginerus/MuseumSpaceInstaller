@@ -16,6 +16,17 @@ namespace MuseumSpaceInstaller
 
             MainFrame.Navigate(new WelcomePage { DataContext = _viewModel });
 
+            // Крестик во время установки не должен молча обрывать копирование файлов:
+            // вместо закрытия спрашиваем то же подтверждение, что и у кнопки «Отмена»
+            Closing += (s, e) =>
+            {
+                if (_viewModel.IsInstalling)
+                {
+                    e.Cancel = true;
+                    _viewModel.CancelCommand.Execute(null);
+                }
+            };
+
             _viewModel.PropertyChanged += (s, e) =>
             {
                 if (e.PropertyName == nameof(InstallerViewModel.CurrentStage))
@@ -37,11 +48,10 @@ namespace MuseumSpaceInstaller
                     MainFrame.Navigate(new PathSelectionPage { DataContext = _viewModel });
                     break;
                 case "Installing":
-                case "Ошибка":
+                case "Failed":
                     MainFrame.Navigate(new InstallPage { DataContext = _viewModel });
                     break;
                 case "Finish":
-                case "Готово":
                     MainFrame.Navigate(new FinishPage { DataContext = _viewModel });
                     break;
             }

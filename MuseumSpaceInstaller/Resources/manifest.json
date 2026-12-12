@@ -1,7 +1,7 @@
 {
-  "applicationName": "Museum Space",
+  "applicationName": "MuseumSpace",
   "displayName": "Museum Space",
-  "version": "1.0.1",
+  "version": "1.0.4",
   "publisher": "Gera IRS",
   "executableName": "MuseumSpace.exe",
   "defaultInstallPath": "C:\\Program Files\\MuseumSpace",
@@ -11,11 +11,9 @@
   ],
   "architecture": {
     "x86": {
-      "libvlcPath": "libvlc\\win-x86",
       "dotnetRuntimeInstaller": "dotnet-runtime\\windowsdesktop-runtime-8.0.29-win-x86.exe"
     },
     "x64": {
-      "libvlcPath": "libvlc\\win-x64",
       "dotnetRuntimeInstaller": "dotnet-runtime\\windowsdesktop-runtime-8.0.29-win-x64.exe"
     }
   },
@@ -24,9 +22,9 @@
     "startMenu": true
   },
   "registry": {
-    "displayName": "Museum Space",
+    "displayName": "MuseumSpace",
     "publisher": "Gera IRS",
-    "displayVersion": "1.0.1",
+    "displayVersion": "1.0.4",
     "installLocation": "{INSTALL_DIR}",
     "uninstallString": "\"{INSTALL_DIR}\\Uninstall.exe\"",
     "displayIcon": "{INSTALL_DIR}\\MuseumSpace.exe",

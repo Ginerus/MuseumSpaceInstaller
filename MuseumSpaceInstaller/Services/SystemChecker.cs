@@ -1,6 +1,7 @@
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security.Principal;
 
 namespace MuseumSpaceInstaller.Services
@@ -23,28 +24,24 @@ namespace MuseumSpaceInstaller.Services
         {
             try
             {
-                using var key = Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App");
-                if (key != null)
+                // Установщик 32-разрядный, а на 64-разрядной Windows x64-рантайм записан в 64-битное
+                // представление реестра. Раньше проверялся только «свой» путь, и x64-рантайм не находился —
+                // оставалось надеяться на «dotnet» в PATH. Смотрим оба представления и обе разрядности.
+                foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
                 {
-                    foreach (var version in key.GetValueNames())
+                    using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+
+                    foreach (var arch in new[] { "x64", "x86" })
                     {
-                        if (version.StartsWith("8."))
+                        using var key = hklm.OpenSubKey(
+                            $@"SOFTWARE\dotnet\Setup\InstalledVersions\{arch}\sharedfx\Microsoft.WindowsDesktop.App");
+
+                        if (key != null && key.GetValueNames().Any(v => v.StartsWith("8.")))
                             return true;
                     }
                 }
 
-                using var key32 = Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\dotnet\Setup\InstalledVersions\x86\sharedfx\Microsoft.WindowsDesktop.App");
-                if (key32 != null)
-                {
-                    foreach (var version in key32.GetValueNames())
-                    {
-                        if (version.StartsWith("8."))
-                            return true;
-                    }
-                }
-
+                // Запасной вариант: спросить сам dotnet (с таймаутом, чтобы установщик не завис)
                 var psi = new ProcessStartInfo
                 {
                     FileName = "dotnet",
@@ -56,9 +53,15 @@ namespace MuseumSpaceInstaller.Services
                 using var process = Process.Start(psi);
                 if (process != null)
                 {
-                    string output = process.StandardOutput.ReadToEnd();
-                    process.WaitForExit();
-                    if (output.Contains("Microsoft.WindowsDesktop.App 8."))
+                    var outputTask = process.StandardOutput.ReadToEndAsync();
+
+                    if (!process.WaitForExit(5000))
+                    {
+                        try { process.Kill(); } catch { }
+                        return false;
+                    }
+
+                    if (outputTask.Wait(1000) && outputTask.Result.Contains("Microsoft.WindowsDesktop.App 8."))
                         return true;
                 }
             }
@@ -171,17 +174,26 @@ namespace MuseumSpaceInstaller.Services
 
         public static bool IsSystemDirectory(string path)
         {
-            var full = Path.GetFullPath(path).TrimEnd('\\', '/').ToLowerInvariant();
-            var systemPaths = new[]
+            string full;
+            try { full = Path.GetFullPath(path).TrimEnd('\\', '/'); }
+            catch { return true; } // некорректный путь = нельзя
+
+            string[] exact =
             {
-                @"c:\",
-                @"c:\windows",
-                @"c:\program files",
-                @"c:\program files (x86)",
-                @"c:\users",
-                @"c:\programdata"
+                Path.GetPathRoot(full)?.TrimEnd('\\', '/') ?? "",
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd('\\'),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86).TrimEnd('\\'),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd('\\'),
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\'),
+                Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) ?? "" // C:\Users
             };
-            return systemPaths.Contains(full);
+
+            if (exact.Any(p => !string.IsNullOrEmpty(p) && full.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                return true;
+
+            // Всё внутри папки Windows (в том числе System32) — тоже нельзя
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
+            return full.StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase);
         }
 
         public static long GetDirectorySizeBytes(string path)

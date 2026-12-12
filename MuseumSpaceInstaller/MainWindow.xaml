@@ -44,24 +44,57 @@
                                TextWrapping="Wrap"/>
                 </StackPanel>
 
-                <!-- Информация об установке -->
-                <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,40">
-                    <TextBlock Text="Версия" FontSize="11" Foreground="#8BB8E8" Margin="0,0,0,4"/>
-                    <TextBlock Text="{Binding Manifest.Version}" FontSize="14" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,20"/>
-
-                    <TextBlock Text="Архитектура" FontSize="11" Foreground="#8BB8E8" Margin="0,0,0,4"/>
-                    <TextBlock Text="x86 / x64" FontSize="14" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,20"/>
-
-                    <TextBlock Text="Размер" FontSize="11" Foreground="#8BB8E8" Margin="0,0,0,4"/>
-                    <TextBlock Text="~237 МБ" FontSize="14" Foreground="White" FontWeight="SemiBold"/>
+                <!-- Шаги мастера -->
+                <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,20">
+                    <StackPanel Orientation="Horizontal" Margin="0,7"
+                                Opacity="{Binding StepIndex, Converter={StaticResource StepOpacity}, ConverterParameter=0}">
+                        <TextBlock Text="{Binding StepIndex, Converter={StaticResource StepMark}, ConverterParameter=0}"
+                                   Width="22" FontSize="14" Foreground="White"/>
+                        <TextBlock Text="Приветствие" FontSize="14" Foreground="White"
+                                   FontWeight="{Binding StepIndex, Converter={StaticResource StepWeight}, ConverterParameter=0}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,7"
+                                Opacity="{Binding StepIndex, Converter={StaticResource StepOpacity}, ConverterParameter=1}">
+                        <TextBlock Text="{Binding StepIndex, Converter={StaticResource StepMark}, ConverterParameter=1}"
+                                   Width="22" FontSize="14" Foreground="White"/>
+                        <TextBlock Text="Лицензия" FontSize="14" Foreground="White"
+                                   FontWeight="{Binding StepIndex, Converter={StaticResource StepWeight}, ConverterParameter=1}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,7"
+                                Opacity="{Binding StepIndex, Converter={StaticResource StepOpacity}, ConverterParameter=2}">
+                        <TextBlock Text="{Binding StepIndex, Converter={StaticResource StepMark}, ConverterParameter=2}"
+                                   Width="22" FontSize="14" Foreground="White"/>
+                        <TextBlock Text="Параметры" FontSize="14" Foreground="White"
+                                   FontWeight="{Binding StepIndex, Converter={StaticResource StepWeight}, ConverterParameter=2}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,7"
+                                Opacity="{Binding StepIndex, Converter={StaticResource StepOpacity}, ConverterParameter=3}">
+                        <TextBlock Text="{Binding StepIndex, Converter={StaticResource StepMark}, ConverterParameter=3}"
+                                   Width="22" FontSize="14" Foreground="White"/>
+                        <TextBlock Text="Установка" FontSize="14" Foreground="White"
+                                   FontWeight="{Binding StepIndex, Converter={StaticResource StepWeight}, ConverterParameter=3}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,7"
+                                Opacity="{Binding StepIndex, Converter={StaticResource StepOpacity}, ConverterParameter=4}">
+                        <TextBlock Text="{Binding StepIndex, Converter={StaticResource StepMark}, ConverterParameter=4}"
+                                   Width="22" FontSize="14" Foreground="White"/>
+                        <TextBlock Text="Готово" FontSize="14" Foreground="White"
+                                   FontWeight="{Binding StepIndex, Converter={StaticResource StepWeight}, ConverterParameter=4}"/>
+                    </StackPanel>
                 </StackPanel>
 
-                <!-- Низ панели -->
-                <TextBlock Grid.Row="2" 
-                           Text="{Binding Manifest.Registry.Publisher}"
-                           FontSize="11" 
-                           Foreground="#8BB8E8" 
-                           Margin="0,0,0,30"/>
+                <!-- Низ панели: данные берутся из манифеста и системы (раньше были написаны вручную) -->
+                <StackPanel Grid.Row="2" Margin="0,0,0,28">
+                    <TextBlock FontSize="12" Foreground="#B8D4F0">
+                        <Run Text="Версия "/><Run Text="{Binding Manifest.Version, Mode=OneWay}" FontWeight="SemiBold" Foreground="White"/>
+                        <Run Text="  ·  "/><Run Text="{Binding ArchitectureText, Mode=OneWay}" FontWeight="SemiBold" Foreground="White"/>
+                        <Run Text="  ·  "/><Run Text="{Binding RequiredSpaceText, Mode=OneWay}" FontWeight="SemiBold" Foreground="White"/>
+                    </TextBlock>
+                    <TextBlock Text="{Binding Manifest.Registry.Publisher}"
+                               FontSize="11"
+                               Foreground="#8BB8E8"
+                               Margin="0,6,0,0"/>
+                </StackPanel>
             </Grid>
         </Border>
 

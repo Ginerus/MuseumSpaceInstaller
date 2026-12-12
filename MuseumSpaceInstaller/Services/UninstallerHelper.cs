@@ -34,17 +34,31 @@ namespace MuseumSpaceInstaller.Services
 
             if (result != MessageBoxResult.Yes) return;
 
+            // Файлы запущенной программы удалить нельзя: без этой проверки удаление проходило
+            // «успешно», а часть файлов молча оставалась на диске.
+            while (SystemChecker.IsApplicationRunning(Path.GetFileNameWithoutExtension(manifest.ExecutableName)))
+            {
+                var retry = MessageBox.Show(
+                    "MuseumSpace сейчас запущен.\nЗакройте программу и нажмите «ОК», чтобы продолжить удаление.",
+                    "Программа запущена",
+                    MessageBoxButton.OKCancel,
+                    MessageBoxImage.Warning);
+
+                if (retry != MessageBoxResult.OK) return;
+            }
+
+            // Настройки (адрес сервера и т.п.) по умолчанию сохраняем: при переустановке они пригодятся
+            bool removeSettings = MessageBox.Show(
+                "Удалить также файл настроек программы?\n\n«Нет» — настройки сохранятся для следующей установки.",
+                "Настройки программы",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No) == MessageBoxResult.Yes;
+
             try
             {
-                // 1. Ярлыки
-                string desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                string desktopShortcut = Path.Combine(desktopPath, $"{manifest.DisplayName}.lnk");
-                if (File.Exists(desktopShortcut)) File.Delete(desktopShortcut);
-
-                string startMenuPath = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu);
-                string appFolder = Path.Combine(startMenuPath, "Programs", "MuseumSpace");
-                if (Directory.Exists(appFolder))
-                    Directory.Delete(appFolder, true);
+                // 1. Ярлыки (общий и личный рабочий стол, меню Пуск)
+                ShortcutHelper.RemoveShortcuts(manifest.DisplayName);
 
                 // 2. Реестр
                 RegistryHelper.UnregisterApplication(manifest.ProductCode);
@@ -52,20 +66,22 @@ namespace MuseumSpaceInstaller.Services
                 // 3. Удаляем всё, кроме самого деинсталлятора и маркера
                 if (Directory.Exists(installPath))
                 {
-                    foreach (var configFile in manifest.ConfigFiles)
+                    var keepNames = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
                     {
-                        string configPath = Path.Combine(installPath, configFile);
-                        if (File.Exists(configPath))
-                        {
-                            try { File.Delete(configPath); } catch { }
-                        }
+                        "Uninstall.exe",
+                        ".uninstall"
+                    };
+
+                    if (!removeSettings)
+                    {
+                        foreach (var configFile in manifest.ConfigFiles)
+                            keepNames.Add(configFile);
                     }
 
                     foreach (var file in Directory.GetFiles(installPath))
                     {
                         string fileName = Path.GetFileName(file);
-                        if (fileName.Equals("Uninstall.exe", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (fileName.Equals(".uninstall", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (keepNames.Contains(fileName)) continue;
                         try { File.Delete(file); } catch { }
                     }
 

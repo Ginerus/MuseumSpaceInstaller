@@ -20,14 +20,35 @@ namespace MuseumSpaceInstaller.Services
         public bool IsIndeterminate { get; set; }
     }
 
+    /// <summary>Результат установки: чем она закончилась и что показать пользователю.</summary>
+    public class InstallationResult
+    {
+        public bool Success { get; set; }
+        public bool Cancelled { get; set; }
+        public string? Error { get; set; }
+    }
+
     public class InstallationEngine
     {
+        // Остатки старого видеоплеера (LibVLC): клиент давно на WebView2, они только занимают ~100 МБ
+        private static readonly string[] LegacyDirectories = { "libvlc" };
+        private static readonly string[] LegacyFiles = { "LibVLCSharp.dll", "LibVLCSharp.WPF.dll" };
+
         private readonly Manifest _manifest;
         private readonly string _installPath;
         private readonly bool _createDesktopShortcut;
         private readonly bool _createStartMenuShortcut;
         private readonly Action<InstallationProgress>? _onProgress;
         private readonly Action<string>? _onLog;
+
+        // Что успели сделать — нужно, чтобы отменённая или упавшая НОВАЯ установка ничего не оставила
+        private readonly List<string> _copiedFiles = new();
+        private bool _rootCreatedByUs;
+        private bool _registered;
+        private bool _shortcutsCreated;
+
+        // Папка, куда распаковали Payload из ресурсов (нужно удалить после установки)
+        private string? _extractedPayloadRoot;
 
         public InstallationEngine(Manifest manifest, string installPath, bool createDesktopShortcut, bool createStartMenuShortcut, Action<InstallationProgress>? onProgress = null, Action<string>? onLog = null)
         {
@@ -39,22 +60,26 @@ namespace MuseumSpaceInstaller.Services
             _onLog = onLog;
         }
 
-        public async Task<bool> InstallAsync(CancellationToken cancellationToken = default)
+        public async Task<InstallationResult> InstallAsync(CancellationToken cancellationToken = default)
         {
+            bool wasInstalled = false;
+            string backupDir = Path.Combine(Path.GetTempPath(), $"MuseumSpace_Backup_{Guid.NewGuid()}");
+
             try
             {
                 Log("=== Начало установки MuseumSpace ===");
                 Log($"Целевая папка: {_installPath}");
 
-                Report("Проверка системы", 2, "Использование архитектуры x86...", true);
-                string arch = "x86";
-                Log("Выбрана архитектура приложения: x86");
-                await Task.Delay(200, cancellationToken);
+                // Тяжёлые и блокирующие шаги выносим из потока интерфейса, иначе окно «Не отвечает»
+                Report("Проверка системы", 2, "Определение архитектуры ОС...", true);
+                string arch = SystemChecker.GetOsArchitecture();
+                Log($"Архитектура ОС: {arch}");
+
+                cancellationToken.ThrowIfCancellationRequested();
 
                 Report("Проверка .NET Runtime", 5, "Проверка установленного .NET Desktop Runtime 8...", true);
-                bool hasRuntime = SystemChecker.IsDotNet8DesktopRuntimeInstalled();
+                bool hasRuntime = await Task.Run(SystemChecker.IsDotNet8DesktopRuntimeInstalled, cancellationToken);
                 Log(hasRuntime ? ".NET 8 Desktop Runtime уже установлен" : ".NET 8 Desktop Runtime не найден");
-                await Task.Delay(200, cancellationToken);
 
                 if (!hasRuntime)
                 {
@@ -63,21 +88,21 @@ namespace MuseumSpaceInstaller.Services
                     bool runtimeInstalled = await InstallDotNetRuntimeAsync(arch, cancellationToken);
                     if (!runtimeInstalled)
                     {
-                        MessageBox.Show("Не удалось установить .NET Desktop Runtime 8. Установка прервана.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                        return false;
+                        return Fail("Не удалось установить .NET Desktop Runtime 8.");
                     }
                     Log(".NET Desktop Runtime 8 установлен успешно");
                 }
 
-                Report("Подготовка установки", 12, "Создание каталога приложения...", true);
+                Report("Подготовка установки", 12, "Подготовка каталога приложения...", true);
+
+                // Признак обновления определяем ДО создания папки
+                wasInstalled = File.Exists(Path.Combine(_installPath, _manifest.ExecutableName));
+                _rootCreatedByUs = !Directory.Exists(_installPath);
                 Directory.CreateDirectory(_installPath);
-                Log($"Создан каталог: {_installPath}");
-                await Task.Delay(150, cancellationToken);
+                Log($"Каталог: {_installPath}");
 
                 // Сохранение конфиг-файлов при обновлении
-                var backupDir = Path.Combine(Path.GetTempPath(), $"MuseumSpace_Backup_{Guid.NewGuid()}");
-                bool isUpdate = Directory.Exists(_installPath) && File.Exists(Path.Combine(_installPath, _manifest.ExecutableName));
-                if (isUpdate)
+                if (wasInstalled)
                 {
                     Report("Подготовка установки", 14, "Сохранение пользовательских настроек...", true);
                     Log("Обнаружена предыдущая установка. Резервное копирование настроек...");
@@ -95,49 +120,24 @@ namespace MuseumSpaceInstaller.Services
                     }
                 }
 
-                // Извлечение Payload из ресурсов
+                // Извлечение Payload из ресурсов (это сотни мегабайт — не в потоке интерфейса)
                 Report("Распаковка", 16, "Распаковка файлов установки...", true);
                 Log("Извлечение Payload...");
-                string sourcePath = ExtractPayload();
+                string sourcePath = await Task.Run(ExtractPayload, cancellationToken);
                 if (string.IsNullOrEmpty(sourcePath))
                 {
-                    MessageBox.Show("Не удалось извлечь файлы для установки.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return false;
+                    return Fail("Не удалось извлечь файлы для установки.");
                 }
-                Log($"Payload распакован во временную папку");
+                Log("Payload распакован во временную папку");
 
-                // Копирование файлов приложения (плавный прогресс 18% → 55%)
+                // Копирование файлов приложения (18% → 70%)
                 Log("Начинаю копирование файлов приложения...");
-                await CopyDirectoryWithProgressAsync(sourcePath, _installPath, 18, 55, cancellationToken);
-
-                // Копирование нужной архитектуры libvlc (55% → 65%)
-                var archInfo = arch == "x64" ? _manifest.Architecture.X64 : _manifest.Architecture.X86;
-                string libvlcSource = Path.Combine(sourcePath, archInfo.LibVlcPath);
-                string libvlcDest = Path.Combine(_installPath, "libvlc");
-                if (Directory.Exists(libvlcSource))
-                {
-                    Log($"Копирование библиотек libvlc для архитектуры {arch}...");
-                    await CopyDirectoryWithProgressAsync(libvlcSource, libvlcDest, 55, 65, cancellationToken);
-                }
-
-                // Удаление ненужных архитектур libvlc
-                string libvlcX86 = Path.Combine(_installPath, "libvlc", "win-x86");
-                string libvlcX64 = Path.Combine(_installPath, "libvlc", "win-x64");
-                if (arch == "x64" && Directory.Exists(libvlcX86))
-                {
-                    Log("Удаление лишних библиотек x86...");
-                    Directory.Delete(libvlcX86, true);
-                }
-                if (arch == "x86" && Directory.Exists(libvlcX64))
-                {
-                    Log("Удаление лишних библиотек x64...");
-                    Directory.Delete(libvlcX64, true);
-                }
+                await CopyDirectoryWithProgressAsync(sourcePath, _installPath, 18, 70, cancellationToken);
 
                 // Восстановление конфиг-файлов
-                if (isUpdate && Directory.Exists(backupDir))
+                if (wasInstalled && Directory.Exists(backupDir))
                 {
-                    Report("Восстановление настроек", 66, "Восстановление пользовательских настроек...", true);
+                    Report("Восстановление настроек", 72, "Восстановление пользовательских настроек...", true);
                     Log("Восстановление пользовательских настроек...");
                     foreach (var configFile in _manifest.ConfigFiles)
                     {
@@ -150,68 +150,99 @@ namespace MuseumSpaceInstaller.Services
                             Log($"  → restore: {configFile}");
                         }
                     }
-                    try { Directory.Delete(backupDir, true); } catch { }
                 }
+
+                // Удаление остатков прошлых версий (при обновлении)
+                if (wasInstalled)
+                {
+                    Report("Очистка", 76, "Удаление устаревших файлов...", true);
+                    RemoveLegacy();
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
 
                 // Ярлыки
-                Report("Создание ярлыков", 78, "Создание ярлыков...", true);
+                Report("Создание ярлыков", 80, "Создание ярлыков...", true);
                 Log("Создание ярлыков...");
+                string exePath = Path.Combine(_installPath, _manifest.ExecutableName);
                 string iconPath = Path.Combine(_installPath, "logo.ico");
-                if (File.Exists(iconPath))
-                {
-                    if (_createStartMenuShortcut && _manifest.Shortcuts.StartMenu)
-                    {
-                        ShortcutHelper.CreateStartMenuShortcut(_manifest.DisplayName, Path.Combine(_installPath, _manifest.ExecutableName), iconPath);
-                        Log("  → Ярлык в меню Пуск создан");
-                    }
-                    if (_createDesktopShortcut && _manifest.Shortcuts.Desktop)
-                    {
-                        ShortcutHelper.CreateDesktopShortcut(_manifest.DisplayName, Path.Combine(_installPath, _manifest.ExecutableName), iconPath);
-                        Log("  → Ярлык на рабочем столе создан");
-                    }
-                }
-                else
-                {
-                    if (_createStartMenuShortcut && _manifest.Shortcuts.StartMenu)
-                    {
-                        ShortcutHelper.CreateStartMenuShortcut(_manifest.DisplayName, Path.Combine(_installPath, _manifest.ExecutableName));
-                        Log("  → Ярлык в меню Пуск создан");
-                    }
-                    if (_createDesktopShortcut && _manifest.Shortcuts.Desktop)
-                    {
-                        ShortcutHelper.CreateDesktopShortcut(_manifest.DisplayName, Path.Combine(_installPath, _manifest.ExecutableName));
-                        Log("  → Ярлык на рабочем столе создан");
-                    }
-                }
-                await Task.Delay(150, cancellationToken);
+                string? icon = File.Exists(iconPath) ? iconPath : null;
 
-                // Реестр
+                if (_createStartMenuShortcut && _manifest.Shortcuts.StartMenu)
+                {
+                    ShortcutHelper.CreateStartMenuShortcut(_manifest.DisplayName, exePath, icon);
+                    _shortcutsCreated = true;
+                    Log("  → Ярлык в меню Пуск создан");
+                }
+                if (_createDesktopShortcut && _manifest.Shortcuts.Desktop)
+                {
+                    ShortcutHelper.CreateDesktopShortcut(_manifest.DisplayName, exePath, icon);
+                    _shortcutsCreated = true;
+                    Log("  → Ярлык на рабочем столе создан");
+                }
+
+                // Реестр (внутри считается размер папки — тоже не в потоке интерфейса)
                 Report("Регистрация приложения", 88, "Регистрация в системе...", true);
                 Log("Регистрация приложения в реестре...");
-                RegistryHelper.RegisterApplication(_manifest, _installPath);
-                await Task.Delay(150, cancellationToken);
+                await Task.Run(() => RegistryHelper.RegisterApplication(_manifest, _installPath), cancellationToken);
+                _registered = true;
 
-                // Деинсталлятор
+                // Деинсталлятор — это копия самого установщика, файл большой
                 Report("Создание деинсталлятора", 94, "Создание программы удаления...", true);
                 Log("Создание Uninstall.exe...");
-                UninstallerHelper.CreateUninstaller(_installPath, _manifest);
-                await Task.Delay(150, cancellationToken);
+                await Task.Run(() => UninstallerHelper.CreateUninstaller(_installPath, _manifest), cancellationToken);
 
                 Report("Завершение установки", 100, "Установка завершена успешно!");
                 Log("=== Установка завершена успешно ===");
-                return true;
+
+                if (Directory.Exists(backupDir))
+                {
+                    try { Directory.Delete(backupDir, true); } catch { }
+                }
+
+                return new InstallationResult { Success = true };
             }
             catch (OperationCanceledException)
             {
                 Log("!!! Установка отменена пользователем");
-                throw;
+                RollbackIfFresh(wasInstalled);
+                return new InstallationResult
+                {
+                    Cancelled = true,
+                    Error = wasInstalled
+                        ? "Установка отменена. Файлы программы могли быть обновлены частично — запустите установку ещё раз."
+                        : "Установка отменена. Скопированные файлы удалены."
+                };
             }
             catch (Exception ex)
             {
                 Log($"!!! ОШИБКА: {ex.Message}");
-                MessageBox.Show($"Ошибка установки: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
+                RollbackIfFresh(wasInstalled);
+                return new InstallationResult
+                {
+                    Error = wasInstalled
+                        ? $"Ошибка установки: {ex.Message}\nФайлы программы могли быть обновлены частично — запустите установку ещё раз."
+                        : $"Ошибка установки: {ex.Message}\nСкопированные файлы удалены."
+                };
             }
+            finally
+            {
+                CleanupPayload();
+
+                // Настройки пользователя из временной копии не должны потеряться при сбое:
+                // если папка резервной копии осталась, значит, восстановление не дошло до конца.
+                if (Directory.Exists(backupDir) && !wasInstalled)
+                {
+                    try { Directory.Delete(backupDir, true); } catch { }
+                }
+            }
+        }
+
+        private InstallationResult Fail(string message)
+        {
+            Log("!!! " + message);
+            RollbackIfFresh(false);
+            return new InstallationResult { Error = message };
         }
 
         private void Log(string message)
@@ -220,12 +251,94 @@ namespace MuseumSpaceInstaller.Services
             _onLog?.Invoke($"[{timestamp}] {message}");
         }
 
+        /// <summary>
+        /// Убирает следы НОВОЙ установки после сбоя или отмены.
+        /// При обновлении ничего не откатываем: старые файлы уже перезаписаны.
+        /// </summary>
+        private void RollbackIfFresh(bool wasInstalled)
+        {
+            if (wasInstalled)
+                return;
+
+            try
+            {
+                Log("Откат: удаление скопированных файлов...");
+
+                foreach (var file in _copiedFiles)
+                {
+                    try { if (File.Exists(file)) File.Delete(file); } catch { }
+                }
+
+                if (_shortcutsCreated)
+                    ShortcutHelper.RemoveShortcuts(_manifest.DisplayName);
+
+                if (_registered)
+                    RegistryHelper.UnregisterApplication(_manifest.ProductCode);
+
+                if (_rootCreatedByUs && Directory.Exists(_installPath))
+                {
+                    // Удаляем только пустые папки: чужие файлы пользователя не трогаем
+                    DeleteEmptyDirectories(_installPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Откат выполнен не полностью: " + ex.Message);
+            }
+        }
+
+        private static void DeleteEmptyDirectories(string root)
+        {
+            foreach (var dir in Directory.GetDirectories(root))
+                DeleteEmptyDirectories(dir);
+
+            if (!Directory.EnumerateFileSystemEntries(root).Any())
+            {
+                try { Directory.Delete(root); } catch { }
+            }
+        }
+
+        private void RemoveLegacy()
+        {
+            try
+            {
+                foreach (var name in LegacyDirectories)
+                {
+                    string dir = Path.Combine(_installPath, name);
+                    if (Directory.Exists(dir))
+                    {
+                        Directory.Delete(dir, true);
+                        Log($"  → удалена устаревшая папка: {name}");
+                    }
+                }
+
+                foreach (var name in LegacyFiles)
+                {
+                    string file = Path.Combine(_installPath, name);
+                    if (File.Exists(file))
+                    {
+                        File.Delete(file);
+                        Log($"  → удалён устаревший файл: {name}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                // Остатки старой версии не должны ломать установку новой
+                Log("Не удалось удалить часть устаревших файлов: " + ex.Message);
+            }
+        }
+
         private string ExtractPayload()
         {
             string appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
             string devPayload = Path.Combine(appDir, "Payload");
             if (Directory.Exists(devPayload))
                 return devPayload;
+
+            // Уже распаковано (например, перед установкой .NET Runtime)
+            if (_extractedPayloadRoot != null && Directory.Exists(_extractedPayloadRoot))
+                return ResolvePayloadRoot(_extractedPayloadRoot);
 
             string tempPayload = Path.Combine(Path.GetTempPath(), "MuseumSpace_Payload");
             if (Directory.Exists(tempPayload))
@@ -248,16 +361,31 @@ namespace MuseumSpaceInstaller.Services
                 ZipFile.ExtractToDirectory(zipPath, tempPayload);
                 try { File.Delete(zipPath); } catch { }
 
-                string nestedPayload = Path.Combine(tempPayload, "Payload");
-                if (Directory.Exists(nestedPayload))
-                    return nestedPayload;
-
-                return tempPayload;
+                _extractedPayloadRoot = tempPayload;
+                return ResolvePayloadRoot(tempPayload);
             }
             catch
             {
                 return string.Empty;
             }
+        }
+
+        private static string ResolvePayloadRoot(string tempPayload)
+        {
+            string nestedPayload = Path.Combine(tempPayload, "Payload");
+            return Directory.Exists(nestedPayload) ? nestedPayload : tempPayload;
+        }
+
+        // Распакованный Payload — сотни мегабайт во временной папке; после установки он не нужен
+        private void CleanupPayload()
+        {
+            if (_extractedPayloadRoot == null)
+                return;
+
+            try { Directory.Delete(_extractedPayloadRoot, true); }
+            catch { }
+
+            _extractedPayloadRoot = null;
         }
 
         private async Task<bool> InstallDotNetRuntimeAsync(string arch, CancellationToken cancellationToken)
@@ -268,7 +396,7 @@ namespace MuseumSpaceInstaller.Services
                 string installerName = Path.GetFileName(archInfo.DotnetRuntimeInstaller);
                 string tempPath = Path.Combine(Path.GetTempPath(), installerName);
 
-                string payloadPath = ExtractPayload();
+                string payloadPath = await Task.Run(ExtractPayload, cancellationToken);
                 string payloadRuntime = Path.Combine(payloadPath, "dotnet-runtime", installerName);
 
                 if (File.Exists(payloadRuntime))
@@ -289,12 +417,12 @@ namespace MuseumSpaceInstaller.Services
                     }
                 }
 
+                // Установщик и так запущен от администратора, повторный запрос прав (runas) не нужен
                 var psi = new ProcessStartInfo
                 {
                     FileName = tempPath,
                     Arguments = "/install /quiet /norestart",
                     UseShellExecute = true,
-                    Verb = "runas",
                     CreateNoWindow = true
                 };
 
@@ -304,12 +432,20 @@ namespace MuseumSpaceInstaller.Services
 
                 try { File.Delete(tempPath); } catch { }
 
+                // 0 — успех, 3010 — успех, нужна перезагрузка
                 return process.ExitCode == 0 || process.ExitCode == 3010;
             }
-            catch { return false; }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
-        private void CollectFiles(string dir, List<string> files)
+        private static void CollectFiles(string dir, List<string> files)
         {
             files.AddRange(Directory.GetFiles(dir));
             foreach (var subDir in Directory.GetDirectories(dir))
@@ -320,11 +456,19 @@ namespace MuseumSpaceInstaller.Services
         {
             var allFiles = new List<string>();
             CollectFiles(sourceDir, allFiles);
+
+            // dotnet-runtime\*.exe нужен только для установки .NET, в папку программы он не копируется
+            string runtimeDir = Path.Combine(sourceDir, "dotnet-runtime") + Path.DirectorySeparatorChar;
+            allFiles.RemoveAll(f => f.StartsWith(runtimeDir, StringComparison.OrdinalIgnoreCase));
+
             int totalFiles = allFiles.Count;
             if (totalFiles == 0) return;
 
             Directory.CreateDirectory(destDir);
             int copied = 0;
+
+            // Обновлять интерфейс на каждый файл не нужно: сотни обновлений в секунду только тормозят окно
+            var lastUiUpdate = Stopwatch.StartNew();
 
             foreach (var file in allFiles)
             {
@@ -334,13 +478,23 @@ namespace MuseumSpaceInstaller.Services
                 string destFile = Path.Combine(destDir, relativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
 
+                bool existed = File.Exists(destFile);
+
                 await Task.Run(() => File.Copy(file, destFile, true), cancellationToken);
 
-                copied++;
-                int currentProgress = progressStart + (progressEnd - progressStart) * copied / totalFiles;
-                string fileName = Path.GetFileName(file);
+                // Откат нужен только для файлов, которых раньше не было
+                if (!existed)
+                    _copiedFiles.Add(destFile);
 
-                Report("Копирование файлов", currentProgress, $"→ {relativePath}");
+                copied++;
+
+                if (lastUiUpdate.ElapsedMilliseconds >= 50 || copied == totalFiles)
+                {
+                    int currentProgress = progressStart + (progressEnd - progressStart) * copied / totalFiles;
+                    Report("Копирование файлов", currentProgress, $"→ {relativePath}");
+                    lastUiUpdate.Restart();
+                }
+
                 Log($"  → {relativePath}");
             }
         }

@@ -38,6 +38,7 @@
                             Content="Обзор..." 
                             Style="{StaticResource SecondaryButton}"
                             Command="{Binding BrowseFolderCommand}"
+                            IsEnabled="{Binding IsPathEditable}"
                             Padding="16,8"/>
                 </Grid>
 

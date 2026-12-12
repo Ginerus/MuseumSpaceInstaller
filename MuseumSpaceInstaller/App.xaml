@@ -1,13 +1,15 @@
 <Application x:Class="MuseumSpaceInstaller.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:MuseumSpaceInstaller"
-             StartupUri="MainWindow.xaml">
+             xmlns:local="clr-namespace:MuseumSpaceInstaller">
     <Application.Resources>
         <!-- Конвертеры -->
         <BooleanToVisibilityConverter x:Key="BooleanToVisibility"/>
         <local:InverseBooleanConverter x:Key="InverseBoolean"/>
         <local:StringToVisibilityConverter x:Key="StringToVisibility"/>
+        <local:StepOpacityConverter x:Key="StepOpacity"/>
+        <local:StepWeightConverter x:Key="StepWeight"/>
+        <local:StepMarkConverter x:Key="StepMark"/>
 
         <!-- Цветовая палитра MuseumSpace -->
         <SolidColorBrush x:Key="PrimaryBlue" Color="#4A90D9"/>
@@ -124,7 +126,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ProgressBar">
-                        <Grid>
+                        <Grid ClipToBounds="True">
                             <Border Background="{TemplateBinding Background}" CornerRadius="4"/>
                             <Border x:Name="PART_Track" CornerRadius="4">
                                 <Border x:Name="PART_Indicator" 
@@ -132,7 +134,39 @@
                                         CornerRadius="4"
                                         HorizontalAlignment="Left"/>
                             </Border>
+
+                            <!-- Неопределённый прогресс: бегущая полоска. В этом шаблоне её раньше не было,
+                                 и на ранних этапах (проверка системы, распаковка) полоса оставалась пустой. -->
+                            <Border x:Name="Marquee"
+                                    Visibility="Collapsed"
+                                    Width="140"
+                                    CornerRadius="4"
+                                    HorizontalAlignment="Left"
+                                    Background="{TemplateBinding Foreground}"
+                                    RenderTransformOrigin="0,0.5">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="MarqueeShift" X="-140"/>
+                                </Border.RenderTransform>
+                            </Border>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsIndeterminate" Value="True">
+                                <Setter TargetName="PART_Track" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="Marquee" Property="Visibility" Value="Visible"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard x:Name="MarqueeStory">
+                                        <Storyboard RepeatBehavior="Forever">
+                                            <DoubleAnimation Storyboard.TargetName="MarqueeShift"
+                                                             Storyboard.TargetProperty="X"
+                                                             From="-140" To="560" Duration="0:0:1.4"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="MarqueeStory"/>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>

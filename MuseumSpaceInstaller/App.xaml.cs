@@ -19,6 +19,10 @@ namespace MuseumSpaceInstaller
                 Shutdown();
                 return;
             }
+
+            // Главное окно открываем здесь, а не через StartupUri: в режиме удаления оно
+            // раньше успевало мелькнуть на экране перед удалением.
+            new MainWindow().Show();
         }
 
         private Manifest LoadManifestForUninstall()

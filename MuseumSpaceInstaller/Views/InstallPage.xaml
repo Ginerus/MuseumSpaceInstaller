@@ -11,7 +11,7 @@
 
         <!-- Заголовок -->
         <StackPanel Grid.Row="0" Margin="0,0,0,30">
-            <TextBlock Text="Установка MuseumSpace" 
+            <TextBlock Text="{Binding PageTitle}" 
                        FontSize="28" FontWeight="Bold" 
                        Foreground="{StaticResource TextPrimary}"/>
             <TextBlock Text="{Binding ProgressDetail}" 
@@ -23,7 +23,7 @@
         <!-- Центр: прогресс + терминал -->
         <StackPanel Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
             <!-- Текущий этап -->
-            <TextBlock Text="{Binding CurrentStage}" 
+            <TextBlock Text="{Binding ProgressStage}" 
                        FontSize="16" FontWeight="SemiBold"
                        Foreground="{StaticResource PrimaryBlue}"
                        HorizontalAlignment="Center"
@@ -71,9 +71,23 @@
 
         <!-- Нижняя панель -->
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <!-- Во время установки: отмена с откатом -->
             <Button Content="Отмена" 
                     Style="{StaticResource SecondaryButton}"
-                    Command="{Binding CancelCommand}"/>
+                    Command="{Binding CancelCommand}"
+                    Visibility="{Binding IsInstalling, Converter={StaticResource BooleanToVisibility}}"/>
+
+            <!-- После сбоя или отмены: вернуться к параметрам или закрыть мастер -->
+            <StackPanel Orientation="Horizontal"
+                        Visibility="{Binding IsFailed, Converter={StaticResource BooleanToVisibility}}">
+                <Button Content="Закрыть" 
+                        Style="{StaticResource SecondaryButton}"
+                        Command="{Binding FinishCommand}"
+                        Margin="0,0,10,0"/>
+                <Button Content="Повторить" 
+                        Style="{StaticResource PrimaryButton}"
+                        Command="{Binding RetryCommand}"/>
+            </StackPanel>
         </StackPanel>
     </Grid>
 </Page>

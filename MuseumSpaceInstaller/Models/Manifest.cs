@@ -56,9 +56,6 @@ namespace MuseumSpaceInstaller.Models
 
     public class ArchDetails
     {
-        [JsonProperty("libvlcPath")]
-        public string LibVlcPath { get; set; } = string.Empty;
-
         [JsonProperty("dotnetRuntimeInstaller")]
         public string DotnetRuntimeInstaller { get; set; } = string.Empty;
     }

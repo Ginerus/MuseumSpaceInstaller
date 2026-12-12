@@ -16,7 +16,8 @@ namespace MuseumSpaceInstaller.Services
 
             key.SetValue("DisplayName", manifest.Registry.DisplayName);
             key.SetValue("Publisher", manifest.Registry.Publisher);
-            key.SetValue("DisplayVersion", manifest.Registry.DisplayVersion);
+            // Version comes from one place (manifest.version), not from the second copy registry.displayVersion
+            key.SetValue("DisplayVersion", manifest.Version);
             key.SetValue("InstallLocation", installPath);
             key.SetValue("UninstallString", manifest.Registry.UninstallString.Replace("{INSTALL_DIR}", installPath));
 
